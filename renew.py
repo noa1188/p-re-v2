@@ -194,13 +194,15 @@ def launch_browser(playwright):
     return browser, context
 
 
-def safe_evaluate(page, script, arg=None, default=None):
+def safe_evaluate(page, script, arg=None, default=None, main_world=False):
     """页面跳转瞬间 evaluate 会抛 Execution context was destroyed，
-    这是正常现象，返回 default 让调用方下一轮重试。"""
+    这是正常现象，返回 default 让调用方下一轮重试。
+    Patchright 默认在隔离世界执行 evaluate，拿不到页面全局对象
+    （window.Clerk / window.turnstile），需要时传 main_world=True。"""
     try:
         if arg is None:
-            return page.evaluate(script)
-        return page.evaluate(script, arg)
+            return page.evaluate(script, isolated_context=not main_world)
+        return page.evaluate(script, arg, isolated_context=not main_world)
     except Exception:
         return default
 
@@ -252,7 +254,8 @@ def login(page, email, password):
         if "/login" not in page.url:
             break
         ready = bool(safe_evaluate(
-            page, "!!(window.Clerk && window.Clerk.session)", default=False))
+            page, "!!(window.Clerk && window.Clerk.session)",
+            default=False, main_world=True))
         if ready:
             break
         page.wait_for_timeout(1000)
@@ -268,7 +271,8 @@ def fetch_servers(page):
         token = safe_evaluate(
             page,
             "window.Clerk && window.Clerk.session"
-            " ? window.Clerk.session.getToken() : null")
+            " ? window.Clerk.session.getToken() : null",
+            main_world=True)
         if token:
             break
         page.wait_for_timeout(1000)
@@ -295,7 +299,7 @@ def fetch_servers(page):
 
 def turnstile_state(page):
     """返回状态 dict；页面跳转瞬间返回全空状态，下一轮再查。"""
-    state = safe_evaluate(page, 
+    state = safe_evaluate(page, main_world=True, script=
         """() => {
             const inputs = [...document.querySelectorAll(
                 'input[name="cf-turnstile-response"],'
