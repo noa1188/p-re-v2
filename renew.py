@@ -103,10 +103,14 @@ def summarize(servers):
         claimed = [l for l in links if l.get("claimed") is True]
         todo = [l for l in links if l.get("claimed") is not True]
         name = server.get("name") or server.get("hostname") or "server"
-        lines.append(
+        expiry = parse_expiry(server)
+        line = (
             f"服务器 {name}：链接共 {len(links)} 条，已领 {len(claimed)}，"
-            f"待领 {len(todo)}，{remaining_text(parse_expiry(server))}"
+            f"待领 {len(todo)}，{remaining_text(expiry)}"
         )
+        if expiry is None:
+            line += f"（服务器字段：{sorted(server.keys())}）"
+        lines.append(line)
         pending.extend((server, l["link"]) for l in todo)
     return pending, lines
 
@@ -278,7 +282,11 @@ def turnstile_state(page):
             const widget = !!document.querySelector(
                 '.cf-turnstile, [data-sitekey],'
                 + ' input[name="cf-turnstile-response"]');
-            return {token, box, widget, frames: frames.length};
+            const script = !!document.querySelector(
+                'script[src*="challenges.cloudflare.com"]');
+            return {token, box, widget, script,
+                    frames: frames.length,
+                    turnstileGlobal: typeof window.turnstile};
         }""")
 
 
@@ -305,11 +313,27 @@ def visible_action_buttons(page):
 def process_link(context, link, idx):
     """走完一条广告链接，返回 True 表示到达 pella.app/renew。"""
     page = context.new_page()
+    net_events = []
+
+    def on_response(resp):
+        host = safe_host(resp.url)
+        if resp.status >= 400 and ("cloudflare" in host or "cuty" in host
+                                    or "srnky" in host):
+            net_events.append(f"{host} HTTP {resp.status}")
+
+    def on_failed(req):
+        host = safe_host(req.url)
+        if "cloudflare" in host or "cuty" in host or "srnky" in host:
+            net_events.append(f"{host} 请求失败 {req.failure}")
+
+    page.on("response", on_response)
+    page.on("requestfailed", on_failed)
     try:
         log(f"[{idx}] 打开续期链接（{safe_host(link)}，链接不打印）")
         page.goto(link, wait_until="domcontentloaded", timeout=60000)
         deadline = time.time() + LINK_TIMEOUT
         last_url, stuck_since = page.url, time.time()
+        page_since = time.time()
         turnstile_clicks, reloaded = 0, False
         widget_since = None
         while time.time() < deadline:
@@ -327,13 +351,19 @@ def process_link(context, link, idx):
             if page.url != last_url:
                 log(f"[{idx}] 页面跳转到 {safe_host(page.url)}")
                 last_url, stuck_since = page.url, time.time()
+                page_since = time.time()
                 widget_since = None
 
             state = turnstile_state(page)
             if state["widget"] and not state["token"]:
                 widget_since = widget_since or time.time()
                 if state["box"] and turnstile_clicks < 3:
-                    box = state["box"]
+                    page.evaluate(
+                        "document.querySelector('.cf-turnstile, [data-sitekey]')"
+                        "?.scrollIntoView({block: 'center'})")
+                    page.wait_for_timeout(800)
+                    state = turnstile_state(page)
+                    box = state["box"] or {"x": 0, "y": 0, "height": 0}
                     x, y = box["x"] + 28, box["y"] + box["height"] / 2
                     log(f"[{idx}] 点击 Turnstile 验证框"
                         f"（第 {turnstile_clicks + 1} 次）")
@@ -352,6 +382,10 @@ def process_link(context, link, idx):
                                     timeout=60000)
                         continue
                     screenshot(page, f"turnstile_stuck_{idx}.png")
+                    log(f"[{idx}] 诊断：turnstile 脚本"
+                        f"{'已加载' if state['script'] else '未加载'}，"
+                        f"window.turnstile={state['turnstileGlobal']}，"
+                        f"网络事件 {net_events[-6:] or '无'}")
                     log(f"[{idx}] Turnstile iframe 始终未渲染"
                         f"（cloudflare iframe 数 {state['frames']}）。"
                         "这通常是该链接的验证本身坏了或出口被"
@@ -361,6 +395,10 @@ def process_link(context, link, idx):
                 page.wait_for_timeout(2000)
                 continue
 
+            if state["script"] and time.time() - page_since < 12:
+                # Turnstile 脚本在加载，先等 widget 渲染，别抢点 Continue
+                page.wait_for_timeout(2000)
+                continue
             buttons = visible_action_buttons(page)
             if buttons:
                 text, el = buttons[0]
