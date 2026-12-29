@@ -181,6 +181,17 @@ def launch_browser(playwright):
     return browser, context
 
 
+def safe_evaluate(page, script, arg=None, default=None):
+    """页面跳转瞬间 evaluate 会抛 Execution context was destroyed，
+    这是正常现象，返回 default 让调用方下一轮重试。"""
+    try:
+        if arg is None:
+            return page.evaluate(script)
+        return page.evaluate(script, arg)
+    except Exception:
+        return default
+
+
 def screenshot(page, name):
     try:
         ARTIFACTS.mkdir(exist_ok=True)
@@ -227,8 +238,8 @@ def login(page, email, password):
     while time.time() < deadline:
         if "/login" not in page.url:
             break
-        ready = bool(page.evaluate(
-            "!!(window.Clerk && window.Clerk.session)"))
+        ready = bool(safe_evaluate(
+            page, "!!(window.Clerk && window.Clerk.session)", default=False))
         if ready:
             break
         page.wait_for_timeout(1000)
@@ -239,19 +250,27 @@ def login(page, email, password):
 
 
 def fetch_servers(page):
-    token = page.evaluate(
-        "window.Clerk && window.Clerk.session"
-        " ? window.Clerk.session.getToken() : null")
+    token = None
+    for _ in range(10):
+        token = safe_evaluate(
+            page,
+            "window.Clerk && window.Clerk.session"
+            " ? window.Clerk.session.getToken() : null")
+        if token:
+            break
+        page.wait_for_timeout(1000)
     if not token:
         raise RuntimeError("拿不到 Clerk token（session 未就绪）")
-    result = page.evaluate(
+    result = safe_evaluate(page, 
         """async (t) => {
             const res = await fetch('%s', {
                 headers: {'Authorization': 'Bearer ' + t}});
             let body = null;
             try { body = await res.json(); } catch (e) {}
             return {status: res.status, body};
-        }""" % API_SERVERS, token)
+        }""" % API_SERVERS, token, default=None)
+    if result is None:
+        raise RuntimeError("获取服务器列表时页面跳转，重跑即可")
     if not (200 <= result["status"] < 300):
         raise RuntimeError(f"获取服务器列表失败：HTTP {result['status']}")
     servers = (result.get("body") or {}).get("servers")
@@ -262,8 +281,8 @@ def fetch_servers(page):
 
 
 def turnstile_state(page):
-    """返回 (token_ready, iframe_box_or_None, widget_present)。"""
-    return page.evaluate(
+    """返回状态 dict；页面跳转瞬间返回全空状态，下一轮再查。"""
+    state = safe_evaluate(page, 
         """() => {
             const inputs = [...document.querySelectorAll(
                 'input[name="cf-turnstile-response"],'
@@ -358,7 +377,8 @@ def process_link(context, link, idx):
             if state["widget"] and not state["token"]:
                 widget_since = widget_since or time.time()
                 if state["box"] and turnstile_clicks < 3:
-                    page.evaluate(
+                    safe_evaluate(
+                        page,
                         "document.querySelector('.cf-turnstile, [data-sitekey]')"
                         "?.scrollIntoView({block: 'center'})")
                     page.wait_for_timeout(800)
@@ -412,7 +432,9 @@ def process_link(context, link, idx):
                 continue
 
             # 倒计时页面：等它走完
-            body = page.evaluate("document.body ? document.body.innerText : ''")
+            body = safe_evaluate(
+                page, "document.body ? document.body.innerText : ''",
+                default="") or "" 
             m = re.search(r"(?:wait|please wait)\D{0,20}(\d{1,3})\s*s", body, re.I)
             if m:
                 wait_s = min(int(m.group(1)) + 2, 60)
