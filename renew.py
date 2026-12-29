@@ -137,7 +137,7 @@ def summarize(servers):
 
 BUTTON_RE = re.compile(
     r"^(continue(?!\s+with\b)|get link|get my link|claim( \d+ hours)?|proceed|next|"
-    r"verify|i'?m human|open link|go to link)\b", re.I)
+    r"verify|i'?m human|i am not a robot|open link|go to link|go)\b", re.I)
 
 
 def is_action_button(text):
@@ -175,8 +175,9 @@ def send_tg(text):
 def launch_browser(playwright):
     proxy_url = os.environ.get("PROXY_URL", "http://127.0.0.1:1080")
     headless = os.environ.get("PELLA_HEADLESS") == "1"
-    args = ["--no-sandbox", "--disable-dev-shm-usage",
-            "--lang=en-GB", "--window-size=1280,900"]
+    # 借鉴 ldsceoceo/pella-renew：启动参数越少越好，
+    # 自定义 viewport/locale/时区会破坏 Patchright 隐身效果
+    args = ["--disable-infobars"]
     kwargs = {"headless": headless, "args": args}
     if proxy_url:
         kwargs["proxy"] = {"server": proxy_url}
@@ -186,11 +187,7 @@ def launch_browser(playwright):
     except Exception:
         browser = playwright.chromium.launch(**kwargs)
         log("浏览器：Patchright Chromium（系统 Chrome 不可用）")
-    context = browser.new_context(
-        locale="en-GB",
-        timezone_id="Europe/London",
-        viewport={"width": 1280, "height": 900},
-    )
+    context = browser.new_context(viewport=None)
     return browser, context
 
 
@@ -407,9 +404,22 @@ def process_link(context, link, idx):
                     x, y = box["x"] + 28, box["y"] + box["height"] / 2
                     log(f"[{idx}] 点击 Turnstile 验证框"
                         f"（第 {turnstile_clicks + 1} 次）")
-                    page.mouse.move(x - 60, y - 40, steps=12)
-                    page.mouse.move(x, y, steps=12)
-                    page.mouse.click(x, y)
+                    clicked = False
+                    for frame in page.frames:
+                        if "challenges.cloudflare.com" not in (frame.url or ""):
+                            continue
+                        try:
+                            frame.locator(
+                                'input[type="checkbox"]').first.click(
+                                    timeout=2500)
+                            clicked = True
+                            break
+                        except Exception:
+                            continue
+                    if not clicked:
+                        page.mouse.move(x - 60, y - 40, steps=12)
+                        page.mouse.move(x, y, steps=12)
+                        page.mouse.click(x, y)
                     turnstile_clicks += 1
                     page.wait_for_timeout(8000)
                     continue
