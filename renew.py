@@ -172,12 +172,42 @@ def send_tg(text):
 
 # ── 浏览器流程 ─────────────────────────────────────────────────
 
+def challenges_ipv4():
+    """brunhild.challenges.cloudflare.com 只有 AAAA 没有 A（已实测），
+    IPv4 出口下 Turnstile widget 必死（ERR_CONNECTION_CLOSED）。
+    借鉴 yfzoyz/pella-test：把 brunhild 钉到 challenges 的 IPv4
+    （同 anycast，靠 SNI 路由）。运行时用 DoH 查，查不到用兜底 IP。"""
+    try:
+        req = urllib.request.Request(
+            "https://cloudflare-dns.com/dns-query"
+            "?name=challenges.cloudflare.com&type=A",
+            headers={"accept": "application/dns-json"})
+        with urllib.request.urlopen(req, timeout=10) as resp:
+            data = json.load(resp)
+        ips = [a["data"] for a in data.get("Answer", [])
+               if a.get("type") == 1]
+        if ips:
+            return ips[0]
+    except Exception:
+        pass
+    return "104.18.94.41"
+
+
 def launch_browser(playwright):
     proxy_url = os.environ.get("PROXY_URL", "http://127.0.0.1:1080")
     headless = os.environ.get("PELLA_HEADLESS") == "1"
     # 借鉴 ldsceoceo/pella-renew：启动参数越少越好，
     # 自定义 viewport/locale/时区会破坏 Patchright 隐身效果
-    args = ["--disable-infobars"]
+    ip = challenges_ipv4()
+    log(f"brunhild 钉 IPv4：{ip}（该域名只有 AAAA）")
+    # 浏览器走本地 HTTP 代理（sing-box mixed），目标主机名在 CONNECT 里
+    # 交给代理解析：--host-resolver-rules 只管浏览器本地解析、管不到
+    # CONNECT，必须同时给 --host-rules 才能把 CONNECT 的目标改成 IPv4。
+    rules = (f"MAP brunhild.challenges.cloudflare.com {ip},"
+             f"MAP challenges.cloudflare.com {ip}")
+    args = ["--disable-infobars",
+            f"--host-rules={rules}",
+            f"--host-resolver-rules={rules}"]
     kwargs = {"headless": headless, "args": args}
     if proxy_url:
         kwargs["proxy"] = {"server": proxy_url}
