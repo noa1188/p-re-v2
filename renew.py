@@ -24,6 +24,7 @@
 
 import json
 import os
+import traceback
 import re
 import sys
 import time
@@ -57,7 +58,16 @@ def parse_expiry(server):
         if isinstance(val, (int, float)):
             ts = val / 1000 if val > 1e11 else val
             return datetime.fromtimestamp(ts, tz=timezone.utc)
+        if isinstance(val, dict):
+            for sub in val.values():
+                dt = parse_expiry({key: sub})
+                if dt:
+                    return dt
+            continue
         text = str(val).strip()
+        m = re.search(r"\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(:\d{2})?", text)
+        if m:
+            text = m.group(0)
         if text.isdigit():
             return parse_expiry({key: int(text)})
         try:
@@ -109,7 +119,8 @@ def summarize(servers):
             f"待领 {len(todo)}，{remaining_text(expiry)}"
         )
         if expiry is None:
-            line += f"（服务器字段：{sorted(server.keys())}）"
+            line += (f"（expiry 原始值：{server.get('expiry')!r:.120}，"
+                     f"ended：{server.get('ended')!r:.60}）")
         lines.append(line)
         pending.extend((server, l["link"]) for l in todo)
     return pending, lines
@@ -307,6 +318,9 @@ def turnstile_state(page):
                     frames: frames.length,
                     turnstileGlobal: typeof window.turnstile};
         }""")
+    return state or {"token": False, "box": None, "widget": False,
+                     "script": False, "frames": 0,
+                     "turnstileGlobal": "undefined"}
 
 
 def visible_action_buttons(page):
@@ -515,6 +529,7 @@ def main():
         except Exception as e:
             screenshot(page, "fatal.png")
             log(f"致命错误：{type(e).__name__}: {e}")
+            traceback.print_exc()
             send_tg(f"❌ Pella 续期脚本异常：{e}")
             return 1
         finally:
