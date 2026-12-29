@@ -70,10 +70,19 @@ def parse_expiry(server):
             text = m.group(0)
         if text.isdigit():
             return parse_expiry({key: int(text)})
-        try:
-            dt = datetime.fromisoformat(text.replace("Z", "+00:00"))
-        except ValueError:
-            continue
+        dt = None
+        for fmt in ("%H:%M:%S %d/%m/%Y", "%d/%m/%Y %H:%M:%S",
+                    "%d/%m/%Y %H:%M", "%Y-%m-%d %H:%M:%S"):
+            try:
+                dt = datetime.strptime(text, fmt)
+                break
+            except ValueError:
+                continue
+        if dt is None:
+            try:
+                dt = datetime.fromisoformat(text.replace("Z", "+00:00"))
+            except ValueError:
+                continue
         return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
     return None
 
@@ -167,27 +176,20 @@ def launch_browser(playwright):
     proxy_url = os.environ.get("PROXY_URL", "http://127.0.0.1:1080")
     headless = os.environ.get("PELLA_HEADLESS") == "1"
     args = ["--no-sandbox", "--disable-dev-shm-usage",
-            "--disable-blink-features=AutomationControlled",
             "--lang=en-GB", "--window-size=1280,900"]
     kwargs = {"headless": headless, "args": args}
     if proxy_url:
         kwargs["proxy"] = {"server": proxy_url}
     try:
         browser = playwright.chromium.launch(channel="chrome", **kwargs)
-        log("浏览器：系统 Google Chrome")
+        log("浏览器：Patchright + 系统 Google Chrome")
     except Exception:
         browser = playwright.chromium.launch(**kwargs)
-        log("浏览器：Playwright Chromium（系统 Chrome 不可用）")
+        log("浏览器：Patchright Chromium（系统 Chrome 不可用）")
     context = browser.new_context(
         locale="en-GB",
         timezone_id="Europe/London",
         viewport={"width": 1280, "height": 900},
-        extra_http_headers={"Accept-Language": "en-GB,en;q=0.9"},
-    )
-    context.add_init_script(
-        "Object.defineProperty(navigator, 'webdriver', {get: () => undefined});"
-        "Object.defineProperty(navigator, 'languages', "
-        "{get: () => ['en-GB', 'en']});"
     )
     return browser, context
 
@@ -479,7 +481,7 @@ def main():
     if not email or not password:
         log("缺少 PELLA_EMAIL / PELLA_PASSWORD 环境变量")
         return 1
-    from playwright.sync_api import sync_playwright
+    from patchright.sync_api import sync_playwright
 
     with sync_playwright() as pw:
         browser, context = launch_browser(pw)
