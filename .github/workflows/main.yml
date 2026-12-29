@@ -1,0 +1,68 @@
+name: Pella Renew v2
+
+on:
+  schedule:
+    # 北京时间 06:17 / 14:17 / 22:17（UTC 22:17 / 06:17 / 14:17）
+    # 一天三次：某次广告链接的 Turnstile 坏了，下一次还有机会赶上新链接
+    - cron: '17 22,6,14 * * *'
+  workflow_dispatch:
+
+concurrency:
+  group: pella-renew
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  actions: write   # 清理旧运行记录用
+
+jobs:
+  renew:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+          cache: pip
+
+      - name: 安装依赖
+        run: |
+          pip install -r requirements.txt
+          python -m playwright install --with-deps chromium
+          sudo apt-get install -y xvfb
+
+      - name: 启动本地代理（sing-box 转发上游节点）
+        env:
+          VMESS_PROXY: ${{ secrets.VMESS_PROXY }}
+          UK_PROXY: ${{ secrets.UK_PROXY }}
+        run: python3 proxy_step.py
+
+      - name: 运行续期
+        env:
+          PELLA_EMAIL: ${{ secrets.PELLA_EMAIL }}
+          PELLA_PASSWORD: ${{ secrets.PELLA_PASSWORD }}
+          TG_BOT_TOKEN: ${{ secrets.TG_BOT_TOKEN }}
+          TG_CHAT_ID: ${{ secrets.TG_CHAT_ID }}
+          PROXY_URL: http://127.0.0.1:1080
+        run: xvfb-run -a --server-args="-screen 0 1280x900x24" python3 renew.py
+
+      - name: 上传失败截图
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: screenshots
+          path: artifacts/
+          if-no-files-found: ignore
+          retention-days: 3
+
+      - name: 只保留最近 3 次运行记录
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api "repos/${{ github.repository }}/actions/runs?per_page=100" \
+            --jq '.workflow_runs[3:][] | .id' | while read -r id; do
+              gh api -X DELETE "repos/${{ github.repository }}/actions/runs/$id" || true
+            done
