@@ -34,10 +34,10 @@ import urllib.request
 
 SING_BOX_URL = (
     "https://github.com/SagerNet/sing-box/releases/download/"
-    "v1.11.15/sing-box-1.11.15-linux-amd64.tar.gz"
+    "v1.14.12/sing-box-1.14.12-linux-amd64.tar.gz"
 )
 SING_BOX_SHA256 = (
-    "950af37eb2d7e55dddae34a18411cd617303fd99d2dc75bc76b6dd9fcd97d9c5"
+    "46c37c49897680f296d2af2b142ddc02fce6f9db139ffbf51b61389f6c22be2a"
 )
 LOCAL_PORT = 1080
 TEST_URLS = [
@@ -91,6 +91,52 @@ def parse_proxy(raw):
     return scheme, host, port, username, password
 
 
+
+def challenges_ipv4():
+    """brunhild.challenges.cloudflare.com 只有 AAAA 没有 A，IPv4 出口
+    连不上，Turnstile widget 不渲染。查 challenges 的 IPv4 钉过去
+    （同 anycast，靠 SNI 路由，借鉴 yfzoyz/pella-test）。"""
+    try:
+        req = urllib.request.Request(
+            "https://cloudflare-dns.com/dns-query"
+            "?name=challenges.cloudflare.com&type=A",
+            headers={"accept": "application/dns-json"})
+        with urllib.request.urlopen(req, timeout=10) as resp:
+            data = json.load(resp)
+        ips = [a["data"] for a in data.get("Answer", [])
+               if a.get("type") == 1]
+        if ips:
+            return ips[0]
+    except Exception:
+        pass
+    return "104.18.94.41"
+
+
+def add_challenges_pin(cfg):
+    """在 sing-box 层钉 IP：浏览器走 HTTP 代理时主机名在 CONNECT 里
+    交给 sing-box 解析，浏览器自己的 host-rules 管不到这一层。"""
+    ip = challenges_ipv4()
+    print(f"brunhild/challenges 钉 IPv4: {ip}")
+    domains = ["brunhild.challenges.cloudflare.com",
+               "challenges.cloudflare.com"]
+    cfg["dns"] = {
+        "servers": [
+            {"type": "hosts", "tag": "pin",
+             "predefined": {d: ip for d in domains}},
+            {"type": "local", "tag": "local"},
+        ],
+        "rules": [{"domain": domains, "server": "pin"}],
+        "final": "local",
+        "strategy": "prefer_ipv4",
+    }
+    cfg["route"] = {
+        "rules": [{"action": "resolve", "server": "pin",
+                   "domain": domains}],
+        "final": "out",
+        "default_domain_resolver": "local",
+    }
+    return cfg
+
 def build_config(scheme, host, port, username, password):
     if scheme == "socks5":
         outbound = {
@@ -113,7 +159,7 @@ def build_config(scheme, host, port, username, password):
         outbound["username"] = username
     if password:
         outbound["password"] = password
-    return {
+    cfg = {
         "log": {"level": "info"},
         "inbounds": [
             {
@@ -126,6 +172,7 @@ def build_config(scheme, host, port, username, password):
         "outbounds": [outbound],
         "route": {"final": "out"},
     }
+    return add_challenges_pin(cfg)
 
 
 def parse_vmess(raw):
@@ -280,6 +327,7 @@ def main():
                 "outbounds": [outbound],
                 "route": {"final": "out"},
             }
+            cfg = add_challenges_pin(cfg)
             print(info)
         else:
             scheme, host, port, username, password = parse_proxy(raw)
