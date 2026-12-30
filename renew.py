@@ -195,6 +195,8 @@ def challenges_ipv4():
 
 def launch_browser(playwright):
     proxy_url = os.environ.get("PROXY_URL", "http://127.0.0.1:1080")
+    if proxy_url == "direct":
+        proxy_url = ""
     headless = os.environ.get("PELLA_HEADLESS") == "1"
     # 借鉴 ldsceoceo/pella-renew：启动参数越少越好，
     # 自定义 viewport/locale/时区会破坏 Patchright 隐身效果
