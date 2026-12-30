@@ -210,8 +210,7 @@ def launch_browser(playwright):
         log(f"出口：Actions 直连，brunhild 钉 IPv4 {ip}")
         args.append(
             "--host-resolver-rules="
-            f"MAP brunhild.challenges.cloudflare.com {ip},"
-            f"MAP challenges.cloudflare.com {ip}")
+            f"MAP brunhild.challenges.cloudflare.com {ip}")
     kwargs = {"headless": headless, "args": args}
     if proxy_url:
         kwargs["proxy"] = {"server": proxy_url}
@@ -389,7 +388,10 @@ def process_link(context, link, idx):
         host = safe_host(resp.url)
         if resp.status >= 400 and ("cloudflare" in host or "cuty" in host
                                     or "srnky" in host):
-            net_events.append(f"{host} HTTP {resp.status}")
+            path = urllib.parse.urlparse(resp.url).path
+            # 只留路径前两段定位是哪类请求，query 里可能有 token 不打印
+            seg = "/".join(path.split("/")[:3])
+            net_events.append(f"{host}{seg} HTTP {resp.status}")
 
     def on_failed(req):
         host = safe_host(req.url)
