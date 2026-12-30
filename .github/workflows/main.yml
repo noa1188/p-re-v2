@@ -10,7 +10,7 @@ on:
       egress:
         description: '出口：proxy=vmess节点 / direct=Actions直连（测401是不是节点问题）'
         type: choice
-        options: [proxy, direct]
+        options: [proxy, direct, vpngate]
         default: proxy
 
 concurrency:
@@ -40,11 +40,17 @@ jobs:
           sudo apt-get install -y xvfb
 
       - name: 启动本地代理（sing-box 转发上游节点）
-        if: inputs.egress != 'direct'
+        if: inputs.egress != 'direct' && inputs.egress != 'vpngate'
         env:
           VMESS_PROXY: ${{ secrets.VMESS_PROXY }}
           UK_PROXY: ${{ secrets.UK_PROXY }}
         run: python3 proxy_step.py
+
+      - name: 连接 VPNGate 家宽出口
+        if: inputs.egress == 'vpngate'
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq openvpn
+          python3 vpngate_step.py
 
       - name: 运行续期
         env:
@@ -52,7 +58,7 @@ jobs:
           PELLA_PASSWORD: ${{ secrets.PELLA_PASSWORD }}
           TG_BOT_TOKEN: ${{ secrets.TG_BOT_TOKEN }}
           TG_CHAT_ID: ${{ secrets.TG_CHAT_ID }}
-          PROXY_URL: ${{ inputs.egress == 'direct' && 'direct' || 'http://127.0.0.1:1080' }}
+          PROXY_URL: ${{ (inputs.egress == 'direct' || inputs.egress == 'vpngate') && 'direct' || 'http://127.0.0.1:1080' }}
         run: xvfb-run -a --server-args="-screen 0 1920x1080x24" python3 renew.py
 
       - name: 上传失败截图
