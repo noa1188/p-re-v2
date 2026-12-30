@@ -49,6 +49,10 @@ def try_node(node):
         time.sleep(2)
     else:
         print(f"[WARN] {node['name']} 连接超时"); return False
+    # 先换公共 DNS 再验出口：redirect-gateway def1 把 DNS 查询也送进隧道，
+    # runner 原带的 Azure DNS 只回答 Azure 内网来源，经 VPN 出口查必超时，
+    # 不先换的话好节点也会因 ip-api.com 解析失败被误判不合格
+    run("sudo rm -f /etc/resolv.conf && printf 'nameserver 1.1.1.1\\nnameserver 8.8.8.8\\n' | sudo tee /etc/resolv.conf >/dev/null", timeout=15)
     r = run("curl -s --max-time 15 'http://ip-api.com/json/?fields=status,countryCode,hosting'", timeout=20)
     try:
         info = json.loads(r.stdout)
@@ -57,8 +61,7 @@ def try_node(node):
     if info.get("status") != "success" or info.get("hosting"):
         print(f"[WARN] {node['name']} 出口不合格 country={info.get('countryCode')} hosting={info.get('hosting')}")
         return False
-    # 节点推送的 DNS 可能解析不了 challenges；换公共 DNS + brunhild 钉 hosts
-    run("sudo rm -f /etc/resolv.conf && printf 'nameserver 1.1.1.1\\nnameserver 8.8.8.8\\n' | sudo tee /etc/resolv.conf >/dev/null", timeout=15)
+    # brunhild 钉 hosts（公共 DNS 上面已换好）
     r = run("curl -s --max-time 15 -H 'accept: application/dns-json' 'https://cloudflare-dns.com/dns-query?name=challenges.cloudflare.com&type=A'", timeout=20)
     try:
         ip = [a["data"] for a in json.loads(r.stdout).get("Answer", []) if a.get("type") == 1][0]
