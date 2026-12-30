@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
     inputs:
       egress:
-        description: '出口：proxy=vmess节点 / direct=Actions直连（测401是不是节点问题）'
+        description: '出口：proxy=vmess节点 / direct=Actions直连 / vpngate=VPNGate家宽'
         type: choice
         options: [proxy, direct, vpngate]
         default: proxy
@@ -58,7 +58,7 @@ jobs:
           PELLA_PASSWORD: ${{ secrets.PELLA_PASSWORD }}
           TG_BOT_TOKEN: ${{ secrets.TG_BOT_TOKEN }}
           TG_CHAT_ID: ${{ secrets.TG_CHAT_ID }}
-          PROXY_URL: ${{ (inputs.egress == 'direct' || inputs.egress == 'vpngate') && 'direct' || 'http://127.0.0.1:1080' }}
+          PROXY_URL: ${{ inputs.egress == 'vpngate' && 'vpngate' || inputs.egress == 'direct' && 'direct' || 'http://127.0.0.1:1080' }}
         run: xvfb-run -a --server-args="-screen 0 1920x1080x24" python3 renew.py
 
       - name: 上传失败截图
