@@ -195,7 +195,8 @@ def challenges_ipv4():
 
 def launch_browser(playwright):
     proxy_url = os.environ.get("PROXY_URL", "http://127.0.0.1:1080")
-    if proxy_url == "direct":
+    egress_label = {"direct": "Actions 直连", "vpngate": "VPNGate 家宽（系统路由）"}.get(proxy_url)
+    if egress_label:
         proxy_url = ""
     headless = os.environ.get("PELLA_HEADLESS") == "1"
     # 借鉴 ldsceoceo/pella-renew：启动参数越少越好，
@@ -207,7 +208,7 @@ def launch_browser(playwright):
         log("出口：vmess 代理（sing-box 钉 IP）")
     else:
         ip = challenges_ipv4()
-        log(f"出口：Actions 直连，brunhild 钉 IPv4 {ip}")
+        log(f"出口：{egress_label}，brunhild 钉 IPv4 {ip}")
         args.append(
             "--host-resolver-rules="
             f"MAP brunhild.challenges.cloudflare.com {ip}")
