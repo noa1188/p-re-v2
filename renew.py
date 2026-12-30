@@ -198,16 +198,9 @@ def launch_browser(playwright):
     headless = os.environ.get("PELLA_HEADLESS") == "1"
     # 借鉴 ldsceoceo/pella-renew：启动参数越少越好，
     # 自定义 viewport/locale/时区会破坏 Patchright 隐身效果
-    ip = challenges_ipv4()
-    log(f"brunhild 钉 IPv4：{ip}（该域名只有 AAAA）")
-    # 浏览器走本地 HTTP 代理（sing-box mixed），目标主机名在 CONNECT 里
-    # 交给代理解析：--host-resolver-rules 只管浏览器本地解析、管不到
-    # CONNECT，必须同时给 --host-rules 才能把 CONNECT 的目标改成 IPv4。
-    rules = (f"MAP brunhild.challenges.cloudflare.com {ip},"
-             f"MAP challenges.cloudflare.com {ip}")
-    args = ["--disable-infobars",
-            f"--host-rules={rules}",
-            f"--host-resolver-rules={rules}"]
+    # brunhild 钉 IPv4 在 proxy_step.py 的 sing-box 层做，
+    # 浏览器层 host-rules 管不到代理 CONNECT 且可能改坏 SNI
+    args = ["--disable-infobars"]
     kwargs = {"headless": headless, "args": args}
     if proxy_url:
         kwargs["proxy"] = {"server": proxy_url}
