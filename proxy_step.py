@@ -117,8 +117,9 @@ def add_challenges_pin(cfg):
     交给 sing-box 解析，浏览器自己的 host-rules 管不到这一层。"""
     ip = challenges_ipv4()
     print(f"brunhild/challenges 钉 IPv4: {ip}")
-    domains = ["brunhild.challenges.cloudflare.com",
-               "challenges.cloudflare.com"]
+    # 只钉 brunhild（无 A 记录）；challenges 本身有 A，钉它可能
+    # 把请求送到不对的 anycast 节点，反而触发 401
+    domains = ["brunhild.challenges.cloudflare.com"]
     cfg["dns"] = {
         "servers": [
             {"type": "hosts", "tag": "pin",
